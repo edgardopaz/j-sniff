@@ -1,0 +1,19 @@
+*.class
+*.log
+*.tmp
+*.swp
+.DS_Store
+
+# Java build outputs
+/bin/
+/out/
+/target/
+/build/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+Thumbs.db
