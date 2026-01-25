@@ -1,3 +1,4 @@
+import java.io.*;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.concurrent.ExecutorService;
@@ -13,11 +14,51 @@ public class JSniffServer {
         // create a virtual thread executor
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor(); 
         ServerSocket serverSocket = new ServerSocket(PORT)) {
+
+            while (true) {
+                Socket clientSocket = serverSocket.accept();
+
+                executor.submit(() -> handleRequest(clientSocket));
+            }
+        } catch (IOException e) {
+            System.err.println("Server error: "+ e.getMessage());
+        }
     }
-}
 
     private static void handleRequest(Socket clientSocket) {
-        // Handle the client request here
+        try (clientSocket) {
+            System.out.println("Caught a request from " + clientSocket.getRemoteSocketAddress());
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(clientSocket.getInputStream()));
+
+            String firstLine = reader.readLine();
+            if (firstLine == null) {
+                return;
+            }
+            
+
+
+            String line;
+
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty()) {
+                    break;
+                }
+                System.out.println(line);
+            }
+
+            PrintWriter writer = new PrintWriter(clientSocket.getOutputStream(), true);
+
+            writer.println("HTTP/1.1 200 OK");
+            writer.println("Content-Tyep: text/html");
+            writer.println();
+
+            writer.println("<h1> J-Sniff caught the request! </h1>");
+            writer.println("<p> You have succesfully sniffed this HTTP request. </p>");
+            
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
     }
     
 }
