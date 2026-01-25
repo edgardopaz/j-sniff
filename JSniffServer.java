@@ -1,8 +1,7 @@
 import java.io.*;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.net.*;
+import java.net.http.*;
+import java.util.concurrent.*;
 
 public class JSniffServer {
     private static final int PORT = 8080;
@@ -11,13 +10,14 @@ public class JSniffServer {
     public static void main(String[] args) {
         System.out.println("J-Sniff is starting on port " + PORT);
         
-        // create a virtual thread executor
+        // Create a virtual thread executor and bind to a local listening socket.
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor(); 
         ServerSocket serverSocket = new ServerSocket(PORT)) {
 
             while (true) {
                 Socket clientSocket = serverSocket.accept();
 
+                // Handle each incoming connection concurrently.
                 executor.submit(() -> handleRequest(clientSocket));
             }
         } catch (IOException e) {
@@ -26,47 +26,202 @@ public class JSniffServer {
     }
 
     private static void handleRequest(Socket clientSocket) {
-        try (clientSocket) {
-            System.out.println("Caught a request from " + clientSocket.getRemoteSocketAddress());
+        try {
+            
 
+            // Read the initial request line to determine the HTTP method and target.
             BufferedReader reader = new BufferedReader(new InputStreamReader(clientSocket.getInputStream()));
 
             String firstLine = reader.readLine();
             if (firstLine == null) {
+                clientSocket.close();
                 return;
             }
-            
-            System.out.println("Request line: :" + firstLine);
+
+            System.out.println(">>> " + firstLine);
 
             String[] parts = firstLine.split(" ");
             String method = parts[0];
             String target = parts[1];
-            String version = parts[2];
 
-            System.out.println("Method: " + method);
-            System.out.println("Target: " + target);
-
-            String line;
-
-            while ((line = reader.readLine()) != null) {
-                if (line.isEmpty()) {
-                    break;
-                }
-                System.out.println(line);
+            // CONNECT means HTTPS tunneling; otherwise proxy a simple HTTP GET.
+            if (method.equals("CONNECT")) {
+                handleTunnel(clientSocket, target);
+            } else {
+                handleSimpleProxy(clientSocket, target);
             }
 
-            PrintWriter writer = new PrintWriter(clientSocket.getOutputStream(), true);
-
-            writer.println("HTTP/1.1 200 OK");
-            writer.println("Content-Tyep: text/html");
-            writer.println();
-
-            writer.println("<h1> J-Sniff caught the request! </h1>");
-            writer.println("<p> You have succesfully sniffed this HTTP request. </p>");
-            
         } catch (IOException e) {
             e.printStackTrace();
         }
     }
+
     
+    private static void handleTunnel(Socket clientSocket, String target) {
+        String[] parts = target.split(":");
+        String host = parts[0];
+        int port = Integer.parseInt(parts[1]);
+
+        try {
+            System.out.println("Tunneling to " + host);
+
+            // Open a raw TCP connection to the target host:port.
+            Socket serverSocket = new Socket(host, port);
+
+            
+            // Signal the client that the tunnel is ready.
+            OutputStream clientOut = clientSocket.getOutputStream();
+            clientOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes());
+            clientOut.flush();
+
+            var executor = Executors.newVirtualThreadPerTaskExecutor();
+
+            // Bi-directional byte piping keeps the tunnel open in both directions.
+            executor.submit(() -> pipe(clientSocket, serverSocket));
+
+            executor.submit(() -> pipe(serverSocket, clientSocket));
+
+        } catch (IOException e) {
+            System.err.println("Tunnel failed: " + e.getMessage());
+            try { clientSocket.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    
+    private static void handleSimpleProxy(Socket clientSocket, String target) {
+        try (clientSocket) { // Auto-close socket when done
+            PrintWriter writer = new PrintWriter(clientSocket.getOutputStream(), true);
+
+            if (!target.startsWith("http")) {
+                // If the client did not send a full URL, we bail out.
+                return; 
+            }
+
+            // Fetch the URL on behalf of the client using Java's HTTP client.
+            var client = HttpClient.newHttpClient();
+            var request = HttpRequest.newBuilder()
+                    .uri(URI.create(target))
+                    .GET()
+                    .build();
+
+            try {
+                var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+
+                writer.println("HTTP/1.1 " + response.statusCode() + " OK");
+
+                // Forward a minimal header and the response body.
+                response.headers().firstValue("Content-Type")
+                        .ifPresent(type -> writer.println("Content-Type: " + type));
+
+                writer.println(); // Blank line
+                writer.println(response.body());
+
+                System.out.println("Fetched " + target + " (" + response.body().length() + " bytes)");
+
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    
+    private static void pipe(Socket inSocket, Socket outSocket) {
+        try (InputStream in = inSocket.getInputStream();
+             OutputStream out = outSocket.getOutputStream()) {
+            
+            // Stream bytes until the source socket closes.
+            byte[] buffer = new byte[8192];
+            int len;
+            while ((len = in.read(buffer)) != -1) {
+                out.write(buffer, 0, len);
+                out.flush();
+            }
+        } catch (IOException e) {
+        }
+    }
 }
+
+    // private static void handleRequest(Socket clientSocket) {
+
+    //     try (clientSocket) {
+    //         PrintWriter writer = new PrintWriter(clientSocket.getOutputStream(), true);
+
+    //         System.out.println("Caught a request from " + clientSocket.getRemoteSocketAddress());
+
+    //         BufferedReader reader = new BufferedReader(new InputStreamReader(clientSocket.getInputStream()));
+
+    //         String firstLine = reader.readLine();
+    //         if (firstLine == null) {
+    //             return;
+    //         }
+            
+    //         System.out.println("Request line: :" + firstLine);
+
+    //         String[] parts = firstLine.split(" ");
+    //         String method = parts[0];
+    //         String target = parts[1];
+    //         // String version = parts[2];
+
+    //         System.out.println("Method: " + method);
+    //         System.out.println("Target: " + target);
+
+    //         if (!target.startsWith("http")) {
+    //             writer.println("HTTP/1.1 400 Bad Request");
+    //             writer.println();
+    //             writer.println("J-Sniff says: Please send a full URL.");
+    //             return;
+    //         }
+            
+    //         var client = java.net.http.HttpClient.newHttpClient();
+            
+    //         try {
+    //             var request = java.net.http.HttpRequest.newBuilder()
+    //                     .uri(java.net.URI.create(target))
+    //                     .GET()
+    //                     .build();
+
+    //             System.out.println("Fetching: " + target);
+
+
+    //             var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+
+    //             writer.println("HTTP/1.1 " + response.statusCode() + " OK");
+
+    //             response.headers().firstValue("Content-Type")
+    //                     .ifPresent(contentType -> writer.println("Content-Type: " + contentType));
+
+    //             writer.println();
+    //             writer.println(response.body());
+
+    //             System.out.println("Forwarded " + response.body().length() + " bytes.");
+    //         } catch (InterruptedException e) {
+    //             Thread.currentThread().interrupt();
+    //             System.err.println("Request interrupted: " + e.getMessage());
+    //         }
+
+    //         // String line;
+
+    //         // while ((line = reader.readLine()) != null) {
+    //         //     if (line.isEmpty()) {
+    //         //         break;
+    //         //     }
+    //         //     System.out.println(line);
+    //         // }
+
+
+    //         // writer.println("HTTP/1.1 200 OK");
+    //         // writer.println("Content-Tyep: text/html");
+    //         // writer.println();
+
+    //         // writer.println("<h1> J-Sniff caught the request! </h1>");
+    //         // writer.println("<p> You have succesfully sniffed this HTTP request. </p>");
+            
+    //     } catch (IOException e) {
+    //         e.printStackTrace();
+    //     }
+    // }
+    
+// }
