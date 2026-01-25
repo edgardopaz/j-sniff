@@ -36,7 +36,15 @@ public class JSniffServer {
                 return;
             }
             
+            System.out.println("Request line: :" + firstLine);
 
+            String[] parts = firstLine.split(" ");
+            String method = parts[0];
+            String target = parts[1];
+            String version = parts[2];
+
+            System.out.println("Method: " + method);
+            System.out.println("Target: " + target);
 
             String line;
 
