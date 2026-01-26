@@ -3,12 +3,19 @@ import java.net.*;
 import java.net.http.*;
 import java.util.concurrent.*;
 
+
 public class JSniffServer {
     private static final int PORT = 8080;
 
+    // ANSI Color Codes
+    private static final String RESET = "\u001B[0m";
+    private static final String RED = "\u001B[31m";
+    private static final String GREEN = "\u001B[32m";
+    private static final String CYAN = "\u001B[36m";
+    private static final String YELLOW = "\u001B[33m";
     
     public static void main(String[] args) {
-        System.out.println("J-Sniff is starting on port " + PORT);
+        System.out.println(CYAN + "J-Sniff is starting on port " + PORT + RESET);
         
         // Create a virtual thread executor and bind to a local listening socket.
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor(); 
@@ -21,7 +28,7 @@ public class JSniffServer {
                 executor.submit(() -> handleRequest(clientSocket));
             }
         } catch (IOException e) {
-            System.err.println("Server error: "+ e.getMessage());
+            System.err.println(RED + "Server error: " + e.getMessage() + RESET);
         }
     }
 
@@ -38,11 +45,19 @@ public class JSniffServer {
                 return;
             }
 
-            System.out.println(">>> " + firstLine);
+            System.out.println(CYAN + ">>> " + firstLine + RESET);
 
             String[] parts = firstLine.split(" ");
             String method = parts[0];
             String target = parts[1];
+
+            // avoid sites we don't want to proxy
+
+            if (target.contains("tiktok.com") || target.contains("youtube.com")) {
+                System.out.println(YELLOW + "Blocked request to " + target + RESET);
+                clientSocket.close();
+                return;
+            }
 
             // CONNECT means HTTPS tunneling; otherwise proxy a simple HTTP GET.
             if (method.equals("CONNECT")) {
@@ -63,7 +78,7 @@ public class JSniffServer {
         int port = Integer.parseInt(parts[1]);
 
         try {
-            System.out.println("Tunneling to " + host);
+            System.out.println(CYAN + "Tunneling to " + host + RESET);
 
             // Open a raw TCP connection to the target host:port.
             Socket serverSocket = new Socket(host, port);
@@ -82,7 +97,7 @@ public class JSniffServer {
             executor.submit(() -> pipe(serverSocket, clientSocket));
 
         } catch (IOException e) {
-            System.err.println("Tunnel failed: " + e.getMessage());
+            System.err.println(RED + "Tunnel failed: " + e.getMessage() + RESET);
             try { clientSocket.close(); } catch (IOException ignored) {}
         }
     }
@@ -116,7 +131,7 @@ public class JSniffServer {
                 writer.println(); // Blank line
                 writer.println(response.body());
 
-                System.out.println("Fetched " + target + " (" + response.body().length() + " bytes)");
+                System.out.println(GREEN + "Fetched " + target + " (" + response.body().length() + " bytes)" + RESET);
 
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -141,6 +156,8 @@ public class JSniffServer {
             }
         } catch (IOException e) {
         }
+
+        System.out.println(RESET + "Tunnel connection closed.");
     }
 }
 
